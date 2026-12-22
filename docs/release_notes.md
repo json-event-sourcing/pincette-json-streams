@@ -1,5 +1,9 @@
 # Release Notes
 
+## 2.9.10
+
+* Update dependencies.
+
 ## 2.9.9
 
 * Update dependencies.

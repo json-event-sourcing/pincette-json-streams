@@ -75,6 +75,7 @@ import static net.pincette.json.streams.Common.S3OUT;
 import static net.pincette.json.streams.Common.S3TRANSFER;
 import static net.pincette.json.streams.Common.SCRIPT_IMPORTS;
 import static net.pincette.json.streams.Common.SIGN_JWT;
+import static net.pincette.json.streams.Common.SQLOUT;
 import static net.pincette.json.streams.Common.STREAM;
 import static net.pincette.json.streams.Common.STREAM_TYPES;
 import static net.pincette.json.streams.Common.TO_COLLECTION;
@@ -104,6 +105,7 @@ import static net.pincette.json.streams.S3AttachmentsStage.s3AttachmentsStage;
 import static net.pincette.json.streams.S3CsvStage.s3CsvStage;
 import static net.pincette.json.streams.S3OutStage.s3OutStage;
 import static net.pincette.json.streams.S3TransferStage.s3TransferStage;
+import static net.pincette.json.streams.SQLOutStage.sqlOutStage;
 import static net.pincette.json.streams.SignJwtStage.signJwtStage;
 import static net.pincette.json.streams.TestExceptionStage.testExceptionStage;
 import static net.pincette.json.streams.ValidateStage.validateStage;
@@ -368,10 +370,8 @@ class App<T, U, V, W> {
       final JsonArray parts) {
     return map(
         parts(parts, STREAM_TYPES)
-            .flatMap(
-                p ->
-                    concat(
-                        Stream.of(p.getString(NAME)), collectionNames(p).map(App::collectionKey)))
+            .flatMap(p ->
+                concat(Stream.of(p.getString(NAME)), collectionNames(p).map(App::collectionKey)))
             .collect(toSet())
             .stream()
             .map(name -> pair(name, new ArrayList<>())));
@@ -474,6 +474,7 @@ class App<T, U, V, W> {
             pair(S3CSV, s3CsvStage(context)),
             pair(S3OUT, s3OutStage(context)),
             pair(S3TRANSFER, s3TransferStage()),
+            pair(SQLOUT, sqlOutStage()),
             pair(TEST_EXCEPTION, testExceptionStage()),
             pair(VALIDATE, validateStage(context))));
   }
@@ -514,15 +515,13 @@ class App<T, U, V, W> {
 
     return telemetryProcessor(
             scope(specification), App::commandTelemetryName, partLabel(specification))
-        .map(
-            p ->
-                aggregate.withCommandProcessor(
-                    specification.containsKey(PREPROCESSOR) ? box(p, pipeline.get()) : p))
-        .orElseGet(
-            () ->
-                specification.containsKey(PREPROCESSOR)
-                    ? aggregate.withCommandProcessor(pipeline.get())
-                    : aggregate);
+        .map(p ->
+            aggregate.withCommandProcessor(
+                specification.containsKey(PREPROCESSOR) ? box(p, pipeline.get()) : p))
+        .orElseGet(() ->
+            specification.containsKey(PREPROCESSOR)
+                ? aggregate.withCommandProcessor(pipeline.get())
+                : aggregate);
   }
 
   private void addStream(final Aggregate<T, U> aggregate, final String type, final String purpose) {
@@ -557,17 +556,15 @@ class App<T, U, V, W> {
   }
 
   private void connectStreams() {
-    streams.forEach(
-        (k, v) ->
-            ofNullable(subscribers.get(k))
-                .ifPresent(
-                    list -> {
-                      if (list.size() == 1) {
-                        v.subscribe(list.getFirst());
-                      } else if (!list.isEmpty()) {
-                        v.subscribe(Fanout.of(list));
-                      }
-                    }));
+    streams.forEach((k, v) ->
+        ofNullable(subscribers.get(k))
+            .ifPresent(list -> {
+              if (list.size() == 1) {
+                v.subscribe(list.getFirst());
+              } else if (!list.isEmpty()) {
+                v.subscribe(Fanout.of(list));
+              }
+            }));
   }
 
   private void connectToCollection(
@@ -610,23 +607,21 @@ class App<T, U, V, W> {
 
   private void createAggregate(final JsonObject specification) {
     aggregateTypeParts(specification)
-        .ifPresent(
-            aggregateType -> {
-              final var aggregate =
-                  reducers(
-                      reducerProcessors(
-                          preprocessors(
-                              createAggregate(
-                                      specification, aggregateType.first, aggregateType.second)
-                                  .withTelemetryProcessor(
-                                      name -> telemetryProcessor(name, specification)),
-                              specification),
+        .ifPresent(aggregateType -> {
+          final var aggregate =
+              reducers(
+                  reducerProcessors(
+                      preprocessors(
+                          createAggregate(specification, aggregateType.first, aggregateType.second)
+                              .withTelemetryProcessor(
+                                  name -> telemetryProcessor(name, specification)),
                           specification),
-                      specification);
+                      specification),
+                  specification);
 
-              aggregate.build();
-              addStreams(aggregate);
-            });
+          aggregate.build();
+          addStreams(aggregate);
+        });
   }
 
   private Aggregate<T, U> createAggregate(
@@ -657,13 +652,12 @@ class App<T, U, V, W> {
         .map(Common::changedDocument)
         .map(Common::toMessage)
         .map(
-            probe(
-                n -> {
-                  if (context.testLoadCollection != null && !testCollectionLoaded.get()) {
-                    testCollectionLoaded.set(true);
-                    context.testLoadCollection.accept(collection);
-                  }
-                }))
+            probe(n -> {
+              if (context.testLoadCollection != null && !testCollectionLoaded.get()) {
+                testCollectionLoaded.set(true);
+                context.testLoadCollection.accept(collection);
+              }
+            }))
         .get();
   }
 
@@ -700,11 +694,10 @@ class App<T, U, V, W> {
                 s -> s.containsKey(FROM_TOPICS),
                 s ->
                     getStrings(s, FROM_TOPICS)
-                        .map(
-                            topic ->
-                                with(builder.from(topic))
-                                    .map(telemetryProcessor(m -> consumeName(topic), specification))
-                                    .get()))
+                        .map(topic ->
+                            with(builder.from(topic))
+                                .map(telemetryProcessor(m -> consumeName(topic), specification))
+                                .get()))
             .or(
                 s -> s.containsKey(FROM_STREAMS),
                 s -> getStrings(s, FROM_STREAMS).map(this::addSubscriber))
@@ -715,16 +708,14 @@ class App<T, U, V, W> {
                         .map(App::collectionKey)
                         .map(this::addSubscriber))
             .get()
-            .map(
-                stream ->
-                    stream
-                        .map(
-                            p ->
-                                with(p)
-                                    .backpressureTimeout(
-                                        backpressureTimeout, () -> backpressureName(specification))
-                                    .get())
-                        .toList())
+            .map(stream ->
+                stream
+                    .map(p ->
+                        with(p)
+                            .backpressureTimeout(
+                                backpressureTimeout, () -> backpressureName(specification))
+                            .get())
+                    .toList())
             .map(Merge::of)
             .orElseGet(Util::empty))
         .map(telemetryProcessor(m -> MERGED, specification))
@@ -745,18 +736,16 @@ class App<T, U, V, W> {
     consumedStreams = consumedStreams(parts);
     parts(parts, set(AGGREGATE)).forEach(this::createAggregate);
     parts(parts, STREAM_TYPES)
-        .forEach(
-            part ->
-                streams.put(
-                    part.getString(NAME),
-                    toStream(new SubscriptionMonitor<>(createPart(part), false), part)));
+        .forEach(part ->
+            streams.put(
+                part.getString(NAME),
+                toStream(new SubscriptionMonitor<>(createPart(part), false), part)));
     parts(parts, STREAM_TYPES)
         .flatMap(App::collectionNames)
-        .forEach(
-            name ->
-                streams.put(
-                    collectionKey(name),
-                    new SubscriptionMonitor<>(createCollectionStream(name), true)));
+        .forEach(name ->
+            streams.put(
+                collectionKey(name),
+                new SubscriptionMonitor<>(createCollectionStream(name), true)));
     connectStreams();
     terminateOpenStreams();
   }
@@ -799,14 +788,13 @@ class App<T, U, V, W> {
   private Publisher<Message<String, JsonObject>> createStream(final JsonObject specification) {
     return fromStream(
         ofNullable(createPipeline(specification, PIPELINE))
-            .map(
-                p ->
-                    wrapTelemetry(
-                        box(
-                            backpressureTimeout(
-                                backpressureTimeout, () -> backpressureName(specification)),
-                            p),
-                        specification))
+            .map(p ->
+                wrapTelemetry(
+                    box(
+                        backpressureTimeout(
+                            backpressureTimeout, () -> backpressureName(specification)),
+                        p),
+                    specification))
             .orElseGet(PassThrough::passThrough),
         specification);
   }
@@ -878,29 +866,22 @@ class App<T, U, V, W> {
         .map(telemetryProcessor(m -> thisSide.name + "." + IN, specification))
         .map(message -> message.withValue(createJoinMessage(message.value)))
         .mapAsync(message -> saveMessage(thisSide.collection, message))
-        .mapAsync(
-            message ->
-                findOtherSideJoin(
-                    message,
-                    otherSide.collection,
-                    otherSide.criterion,
-                    thisSide.key.apply(message.value),
-                    window))
-        .flatMap(
-            pair ->
-                with(pair.second)
-                    .map(found -> joinedMessage(pair.first.value, found, thisSide, otherSide))
-                    .get())
+        .mapAsync(message ->
+            findOtherSideJoin(
+                message,
+                otherSide.collection,
+                otherSide.criterion,
+                thisSide.key.apply(message.value),
+                window))
+        .flatMap(pair ->
+            with(pair.second)
+                .map(found -> joinedMessage(pair.first.value, found, thisSide, otherSide))
+                .get())
         .map(telemetryProcessor(m -> thisSide.name + "." + OUT, specification))
         .map(
-            probeError(
-                e ->
-                    severe(
-                        () ->
-                            "Part "
-                                + string(specification, false)
-                                + " had error "
-                                + e.getMessage())))
+            probeError(e ->
+                severe(
+                    () -> "Part " + string(specification, false) + " had error " + e.getMessage())))
         .get();
   }
 
@@ -917,16 +898,15 @@ class App<T, U, V, W> {
             .orElse(DEFAULT_TRACE_SAMPLE_PERCENTAGE);
 
     return box(
-        map(
-            message ->
-                traceMessage(
-                        message.value,
-                        eventTrace,
-                        scope + "." + name.apply(message),
-                        labels,
-                        percentage)
-                    .map(m -> message.withValue(m).withKey(m.getString(TRACE_ID)))
-                    .orElse(null)),
+        map(message ->
+            traceMessage(
+                    message.value,
+                    eventTrace,
+                    scope + "." + name.apply(message),
+                    labels,
+                    percentage)
+                .map(m -> message.withValue(m).withKey(m.getString(TRACE_ID)))
+                .orElse(null)),
         filter(Objects::nonNull));
   }
 
@@ -944,17 +924,16 @@ class App<T, U, V, W> {
       final Map<String, String> labels) {
     return meterProvider(context)
         .map(p -> p.meterBuilder(scope).build())
-        .map(
-            m ->
-                probeValue(
-                    wrapException(
-                        counter(
-                            m,
-                            METRIC,
-                            (Message<String, JsonObject> message) ->
-                                metricLabels(name.apply(message), labels),
-                            message -> 1L,
-                            counters))))
+        .map(m ->
+            probeValue(
+                wrapException(
+                    counter(
+                        m,
+                        METRIC,
+                        (Message<String, JsonObject> message) ->
+                            metricLabels(name.apply(message), labels),
+                        message -> 1L,
+                        counters))))
         .orElse(null);
   }
 
@@ -1023,19 +1002,17 @@ class App<T, U, V, W> {
   }
 
   private Processor<Message<String, JsonObject>, Message<String, JsonObject>> resolveProcessor() {
-    return mapAsyncSequential(
-        m ->
-            resolve(
-                    list(m.value.getJsonObject(COMMAND), m.value.getJsonObject(REDUCER_STATE)),
-                    context.environment,
-                    context.database)
-                .thenApply(
-                    list ->
-                        m.withValue(
-                            createObjectBuilder(m.value)
-                                .add(COMMAND, list.getFirst())
-                                .add(REDUCER_STATE, list.get(1))
-                                .build())));
+    return mapAsyncSequential(m ->
+        resolve(
+                list(m.value.getJsonObject(COMMAND), m.value.getJsonObject(REDUCER_STATE)),
+                context.environment,
+                context.database)
+            .thenApply(list ->
+                m.withValue(
+                    createObjectBuilder(m.value)
+                        .add(COMMAND, list.getFirst())
+                        .add(REDUCER_STATE, list.get(1))
+                        .build())));
   }
 
   private String resumeTokenCollection() {
@@ -1093,9 +1070,8 @@ class App<T, U, V, W> {
             eq(ID, resumeTokenKey(collection)),
             BsonDocument.class,
             null)
-        .thenApply(
-            result ->
-                result.map(doc -> doc.getDocument(TOKEN)).map(changes::startAfter).orElse(changes))
+        .thenApply(result ->
+            result.map(doc -> doc.getDocument(TOKEN)).map(changes::startAfter).orElse(changes))
         .toCompletableFuture()
         .join();
   }
@@ -1130,11 +1106,10 @@ class App<T, U, V, W> {
     return Optional.of(
             pair(metricsProcessor(scope, name, labels), tracesProcessor(scope, name, labels)))
         .filter(p -> p.first != null || p.second != null)
-        .map(
-            p ->
-                box(
-                    p.first != null ? p.first : passThrough(),
-                    p.second != null ? p.second : passThrough()));
+        .map(p ->
+            box(
+                p.first != null ? p.first : passThrough(),
+                p.second != null ? p.second : passThrough()));
   }
 
   private void terminateOpenStreams() {
@@ -1163,17 +1138,16 @@ class App<T, U, V, W> {
       final int percentage) {
     return getString(json, "/" + CORR)
         .filter(corr -> retainTraceSample(corr, percentage))
-        .map(
-            corr ->
-                eventTrace
-                    .withTraceId(corr)
-                    .withTimestamp(now())
-                    .withName(name)
-                    .withAttributes(attributesToMap(addLabels(attributes, labels)))
-                    .withUsername(getUsername(json).orElse(""))
-                    .withPayload(hasError(json) ? json : null)
-                    .toJson()
-                    .build());
+        .map(corr ->
+            eventTrace
+                .withTraceId(corr)
+                .withTimestamp(now())
+                .withName(name)
+                .withAttributes(attributesToMap(addLabels(attributes, labels)))
+                .withUsername(getUsername(json).orElse(""))
+                .withPayload(hasError(json) ? json : null)
+                .toJson()
+                .build());
   }
 
   private Processor<Message<String, JsonObject>, Message<String, JsonObject>> tracesProcessor(
@@ -1182,13 +1156,12 @@ class App<T, U, V, W> {
       final Map<String, String> labels) {
     return ofNullable(eventTrace)
         .flatMap(e -> configValue(context.config::getString, TRACES_TOPIC))
-        .map(
-            topic -> {
-              final var p = mapToEventTrace(scope, name, labels);
+        .map(topic -> {
+          final var p = mapToEventTrace(scope, name, labels);
 
-              builder.to(topic, p);
-              return tap(p);
-            })
+          builder.to(topic, p);
+          return tap(p);
+        })
         .orElse(null);
   }
 
@@ -1254,11 +1227,10 @@ class App<T, U, V, W> {
     final var validatorFunction = validator != null ? validatorReducer(validator) : null;
 
     return validatorFunction != null
-        ? mapAsyncSequential(
-            m ->
-                validatorFunction
-                    .apply(m.value.getJsonObject(COMMAND), m.value.getJsonObject(REDUCER_STATE))
-                    .thenApply(result -> validationResult(m, result)))
+        ? mapAsyncSequential(m ->
+            validatorFunction
+                .apply(m.value.getJsonObject(COMMAND), m.value.getJsonObject(REDUCER_STATE))
+                .thenApply(result -> validationResult(m, result)))
         : passThrough();
   }
 

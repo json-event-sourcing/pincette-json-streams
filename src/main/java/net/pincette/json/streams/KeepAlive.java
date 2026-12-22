@@ -87,7 +87,8 @@ class KeepAlive {
   }
 
   private void reconcile(final JsonObject alive) {
-    final Set<String> updated = updatedApplications(alive);
+    final Supplier<String> me = () -> instanceMessage("reconcile", context);
+    final Set<String> updated = trace(me, updatedApplications(alive), KEEPALIVE_LOGGER);
 
     union(applicationsToStop(alive), updated).forEach(stopApplication);
     union(applicationsToStart(alive), updated).forEach(startApplication);
@@ -144,7 +145,11 @@ class KeepAlive {
   }
 
   private Set<String> updatedApplications(final JsonObject alive) {
-    return stream(collection.aggregate(updatedApplicationsCriterion(alive)).iterator())
+    final Supplier<String> me = () -> instanceMessage("updateApplications", context);
+    return stream(
+            collection
+                .aggregate(trace(me, updatedApplicationsCriterion(alive), KEEPALIVE_LOGGER))
+                .iterator())
         .map(r -> r.getString(APPLICATION_FIELD))
         .collect(toSet());
   }

@@ -1,5 +1,5 @@
 include:
-  - type.json
+  - type.yaml
 conditions:
   - value:
       $exists: false

@@ -40,6 +40,7 @@ module application {
   requires net.pincette.s3util;
   requires transitive org.jruby.joni;
   requires com.fasterxml.jackson.databind;
+  requires r2dbc.spi;
 
   uses net.pincette.json.streams.plugin.Plugin;
   uses javax.json.spi.JsonProvider;
